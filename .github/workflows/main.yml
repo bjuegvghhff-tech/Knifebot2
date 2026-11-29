@@ -1,0 +1,61 @@
+name: build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Baixar repositorio
+        uses: actions/checkout@v4
+
+      - name: Descompactar projeto
+        run: |
+          for z in KnifeBot.zip KnifeBot2.zip KnifeBot3.zip KnifeBot4.zip KnifeBot5.zip; do
+            if [ -f "$z" ]; then unzip -q -o "$z"; fi
+          done
+          ls KnifeBot
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Preparar Android SDK
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+          echo "sdk.dir=$ANDROID_HOME" > KnifeBot/local.properties
+          ls "$ANDROID_HOME/platforms" || true
+          ls "$ANDROID_HOME/build-tools" || true
+
+      - name: Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Compilar APK
+        working-directory: KnifeBot
+        run: |
+          set -o pipefail
+          gradle assembleDebug --no-daemon --stacktrace 2>&1 | tee build.log
+
+      - name: Resumo dos erros
+        if: failure()
+        working-directory: KnifeBot
+        run: |
+          echo "===== RESUMO DOS ERROS ====="
+          grep -E "^e: |error:|What went wrong|Could not|FAILED" -A4 build.log | head -80 || true
+
+      - name: Enviar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: knifebot-apk
+          path: KnifeBot/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
